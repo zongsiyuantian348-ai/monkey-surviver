@@ -1,0 +1,690 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>MONKEY SURVIVOR</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#20391f;color:white;font-family:Arial,sans-serif;touch-action:none}
+canvas{display:block;width:100%;height:100%}
+#hud{position:absolute;top:8px;left:9px;right:9px;pointer-events:none;text-shadow:2px 2px 3px #000;font-weight:bold}
+.line{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:14px}
+.bar{width:155px;height:12px;border:2px solid white;border-radius:10px;background:#222;overflow:hidden}
+.fill{height:100%;width:100%;background:#ed4545}
+#xpFill{background:#49dafa}
+#bottom{position:absolute;bottom:14px;left:0;right:0;display:flex;justify-content:space-between;padding:0 20px;pointer-events:none}
+.pad{width:150px;height:150px;border-radius:50%;background:#ffffff25;border:3px solid #ffffffaa;position:relative;pointer-events:auto;touch-action:none}
+.knob{width:58px;height:58px;border-radius:50%;background:#ffffffa8;border:2px solid white;position:absolute;left:43px;top:43px;pointer-events:none}
+#chargeText{position:absolute;bottom:180px;right:18px;text-align:right;text-shadow:2px 2px 3px black;font-size:13px}
+#chargeBar{width:120px;height:10px;background:#222;border:1px solid white;border-radius:8px;overflow:hidden}
+#chargeFill{height:100%;width:0;background:#ffe02f}
+#powerBtn{position:absolute;right:20px;top:105px;background:#9b741b;border:2px solid white;border-radius:12px;padding:9px 12px;color:white;font-weight:bold;pointer-events:auto}
+.overlay{position:absolute;inset:0;background:#000b;display:flex;align-items:center;justify-content:center;text-align:center;padding:15px}
+.panel{background:#263c29;border:3px solid #c8dc9b;border-radius:18px;padding:22px;max-width:440px;width:95%;max-height:90%;overflow:auto}
+button{border:2px solid white;border-radius:12px;background:#d6a72c;color:#201700;padding:12px 18px;font-size:17px;font-weight:bold;margin:6px}
+.choice{display:block;width:100%;background:#426c45;color:white;text-align:left}
+.small{font-size:12px}
+.hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+ <div class="line">
+  <span>🍌 <span id="bananas">0</span></span>
+  <span>✨ <span id="gold">0</span></span>
+  <span>Lv.<span id="level">1</span></span>
+  <span>⏱ <span id="time">0:00</span></span>
+ </div>
+ <div class="line" style="margin-top:5px">
+  HP <div class="bar"><div class="fill" id="hpFill"></div></div>
+  <span id="hpText">100/100</span>
+ </div>
+ <div class="line" style="margin-top:5px">
+  EXP <div class="bar"><div class="fill" id="xpFill"></div></div>
+ </div>
+ <div class="line small" style="margin-top:5px">
+  <span id="status">草原を生き残れ！</span>
+ </div>
+</div>
+
+<button id="powerBtn">✨ 金バナナ能力</button>
+
+<div id="chargeText">
+ 溜め攻撃
+ <div id="chargeBar"><div id="chargeFill"></div></div>
+ <div>右スティックを離して発射</div>
+</div>
+
+<div id="bottom">
+ <div class="pad" id="movePad"><div class="knob" id="moveKnob"></div></div>
+ <div class="pad" id="aimPad"><div class="knob" id="aimKnob"></div></div>
+</div>
+
+<div class="overlay" id="startScreen">
+ <div class="panel">
+  <h1>🐒 MONKEY SURVIVOR</h1>
+  <p>バナナを集めて進化し、敵の群れを生き残れ！</p>
+  <p class="small">左：移動<br>右：攻撃方向・長押しで溜め攻撃<br>金バナナ3個：特殊能力</p>
+  <button id="startBtn">ゲームスタート</button>
+ </div>
+</div>
+
+<div class="overlay hidden" id="levelScreen">
+ <div class="panel">
+  <h2>LEVEL UP!</h2>
+  <p>能力を選択</p>
+  <div id="choices"></div>
+ </div>
+</div>
+
+<div class="overlay hidden" id="deadScreen">
+ <div class="panel">
+  <h1>GAME OVER</h1>
+  <p id="resultText"></p>
+  <button id="retryBtn">もう一度プレイ</button>
+ </div>
+</div>
+
+<script>
+(()=>{
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+const $=id=>document.getElementById(id);
+let W,H,dpr;
+function resize(){
+ dpr=Math.min(devicePixelRatio||1,2);
+ W=innerWidth;H=innerHeight;
+ canvas.width=W*dpr;canvas.height=H*dpr;
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+addEventListener("resize",resize);resize();
+
+const rand=(a,b)=>Math.random()*(b-a)+a;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const TAU=Math.PI*2;
+
+let running=false,paused=false,gameOverFlag=false;
+let last=0,elapsed=0;
+let player,enemies=[],drops=[],zones=[],particles=[],decor=[],bullets=[],farms=[];
+let bananas=0,gold=0,level=1,xp=0,nextXP=8;
+let spawnTimer=0,zoneTimer=15,goldTimer=30;
+let camera={x:0,y:0};
+let move={x:0,y:0},aim={x:0,y:0},aiming=false;
+let charge=0,chargeMax=1.7;
+let attackCooldown=0,damageFlash=0,screenShake=0;
+let powerCooldown=0,powerTimer=0;
+let facing=0,zoneDamageTimer=0,zoneLossTimer=0;
+let autoTarget=null;
+
+const skills=[
+ ["攻撃力強化","通常攻撃ダメージ +25%",p=>p.damage*=1.25],
+ ["尻尾強化","溜め攻撃ダメージ +35%",p=>p.chargeDamage*=1.35],
+ ["攻撃速度強化","攻撃間隔を短縮",p=>p.rate=Math.max(.18,p.rate*.78)],
+ ["扇形拡大","攻撃範囲を少し広げる",p=>p.fan+=.08],
+ ["最大HP強化","最大HP +25、HPも回復",p=>{p.maxHp+=25;p.hp+=25}],
+ ["回復","HPを40回復",p=>p.hp=Math.min(p.maxHp,p.hp+40)],
+ ["移動速度強化","移動速度 +15%",p=>p.speed*=1.15],
+ ["バナナ磁石","回収範囲 +100",p=>p.magnet+=100],
+ ["防御強化","受けるダメージを20%軽減",p=>p.defense*=.8],
+ ["金運","金のバナナ出現率アップ",p=>p.goldLuck+=.06],
+ ["連撃","攻撃後に追加攻撃が発生しやすくなる",p=>p.doubleChance+=.12],
+ ["電撃","一定間隔で近くの敵に電撃",p=>p.lightning=true],
+ ["回復オーラ","時間経過で少しずつ回復",p=>p.regen+=.35],
+ ["爆発バナナ","敵を倒すと周囲に爆発",p=>p.explosion=true],
+ ["尻尾回転","溜め攻撃の威力がさらに上がる",p=>p.tailPower+=.25],
+ ["金バリア強化","金バナナ能力の回復量アップ",p=>p.barrierHeal+=15],
+ ["毒耐性","農薬エリアのダメージを軽減",p=>p.poisonResist*=.65]
+];
+
+function reset(){
+ elapsed=0;bananas=0;gold=0;level=1;xp=0;nextXP=8;
+ enemies=[];drops=[];zones=[];particles=[];bullets=[];farms=[];
+ spawnTimer=1;zoneTimer=14;goldTimer=30;
+ charge=0;attackCooldown=0;damageFlash=0;
+ powerCooldown=0;powerTimer=0;
+ zoneDamageTimer=0;zoneLossTimer=0;
+ facing=0;
+ player={
+  x:0,y:0,r:17,hp:100,maxHp:100,
+  speed:205,damage:17,rate:.65,
+  chargeDamage:45,magnet:110,
+  goldLuck:.04,invincible:0,
+  defense:1,fan:.30,doubleChance:0,
+  lightning:false,lightningTimer:4,
+  regen:0,regenTimer:0,explosion:false,
+  tailPower:0,barrierHeal:20,poisonResist:1
+ };
+ move={x:0,y:0};aim={x:0,y:0};aiming=false;
+ camera={x:0,y:0};
+ generateDecor();
+ updateHUD();
+}
+
+function generateDecor(){
+ decor=[];
+ for(let i=0;i<1200;i++){
+  decor.push({
+   x:rand(-3500,3500),y:rand(-3500,3500),
+   type:Math.random()<.8?"grass":"stone",
+   size:rand(2,9),angle:rand(0,TAU)
+  });
+ }
+}
+
+function worldToScreen(x,y){
+ return {x:x-camera.x+W/2,y:y-camera.y+H/2};
+}
+
+function drawBackground(){
+ ctx.fillStyle="#416d35";ctx.fillRect(0,0,W,H);
+ for(let x=0;x<W;x+=90){
+  for(let y=0;y<H;y+=90){
+   const n=Math.sin((x+camera.x*.15)*.023)*Math.cos((y+camera.y*.15)*.027);
+   ctx.fillStyle=n>0?"#47763a":"#3d6633";
+   ctx.fillRect(x,y,90,90);
+  }
+ }
+ for(const d of decor){
+  const sx=((d.x-camera.x*.8)%2200+2200)%2200-W/2;
+  const sy=((d.y-camera.y*.8)%2200+2200)%2200-H/2;
+  if(sx<-20||sx>W+20||sy<-20||sy>H+20)continue;
+  if(d.type==="grass"){
+   ctx.strokeStyle="#80a957";ctx.lineWidth=1.5;
+   ctx.beginPath();
+   ctx.moveTo(sx,sy);
+   ctx.lineTo(sx+Math.cos(d.angle)*d.size,sy-d.size);
+   ctx.moveTo(sx+3,sy+2);
+   ctx.lineTo(sx+3+Math.sin(d.angle)*d.size,sy-d.size*.8);
+   ctx.stroke();
+  }else{
+   ctx.fillStyle="#777b65";
+   ctx.beginPath();
+   ctx.ellipse(sx,sy,d.size,d.size*.65,d.angle,0,TAU);
+   ctx.fill();
+  }
+ }
+}
+
+function drawText(text,x,y,size=14){
+ ctx.font=`bold ${size}px Arial`;
+ ctx.textAlign="center";
+ ctx.lineWidth=3;ctx.strokeStyle="#172016";
+ ctx.strokeText(text,x,y);
+ ctx.fillStyle="white";ctx.fillText(text,x,y);
+}
+
+function spawnEnemy(){
+ const a=rand(0,TAU),d=rand(430,650);
+ const x=player.x+Math.cos(a)*d,y=player.y+Math.sin(a)*d;
+ const t=elapsed,r=rand(0,1);
+ let type="normal";
+ if(t>25&&r<.20)type="charger";
+ else if(t>40&&r<.38)type="shooter";
+ else if(t>60&&r<.52)type="brute";
+ else if(t>90&&r<.62)type="bomber";
+ else if(t>120&&r<.70)type="sniper";
+ else if(t>150&&r<.78)type="giant";
+ else if(t>190&&r<.84)type="splitter";
+
+ const scale=1+Math.min(t/240,1.8);
+ const e={
+  x,y,type,r:15,hp:30*scale,maxHp:30*scale,
+  speed:68+Math.min(t*.17,65),
+  damage:27,attack:rand(1,2),
+  shot:rand(1,2),state:"normal",stateTimer:0,
+  color:"#b65a45",hit:0,bullets:[]
+ };
+ if(type==="charger"){
+  e.r=19;e.hp*=1.4;e.speed*=1.15;e.color="#d18d32";e.damage=30;
+ }
+ if(type==="shooter"){
+  e.r=17;e.hp*=1.2;e.speed*=.7;e.color="#8d78be";e.damage=25;
+ }
+ if(type==="brute"){
+  e.r=25;e.hp*=3;e.speed*=.48;e.damage=34;e.color="#9b5146";
+ }
+ if(type==="bomber"){
+  e.r=20;e.hp*=1.5;e.speed*=.8;e.damage=32;e.color="#db8c32";
+ }
+ if(type==="sniper"){
+  e.r=17;e.hp*=1.3;e.speed*=.55;e.damage=28;e.color="#5b9cbd";
+ }
+ if(type==="giant"){
+  e.r=34;e.hp*=5;e.speed*=.55;e.damage=38;e.color="#6c3d32";
+ }
+ if(type==="splitter"){
+  e.r=21;e.hp*=2;e.speed*=.85;e.color="#6f9d4e";e.damage=27;
+ }
+ enemies.push(e);
+}
+
+function spawnDrop(x,y,kind="banana",amount=1){
+ drops.push({x,y,kind,amount,r:kind==="gold"?9:7,life:35});
+}
+
+function spawnZone(){
+ const a=rand(0,TAU),d=rand(300,500);
+ zones.push({
+  x:player.x+Math.cos(a)*d,y:player.y+Math.sin(a)*d,
+  r:rand(65,90),life:16,pulse:0
+ });
+}
+
+function spawnFarm(){
+ const a=rand(0,TAU),d=rand(200,360);
+ farms.push({x:player.x+Math.cos(a)*d,y:player.y+Math.sin(a)*d,r:45,life:13});
+}
+
+function damagePlayer(amount,ignoreInvincible=false){
+ if(player.invincible>0&&!ignoreInvincible)return;
+ player.hp-=amount*player.defense;
+ player.invincible=.65;
+ damageFlash=.18;
+ screenShake=7;
+ if(player.hp<=0)gameOver();
+}
+
+function gainXP(n){
+ xp+=n;
+ while(xp>=nextXP&&!paused&&!gameOverFlag){
+  xp-=nextXP;level++;
+  nextXP=Math.floor(nextXP*1.28+4);
+  showLevelUp();
+ }
+}
+
+function showLevelUp(){
+ paused=true;
+ $("levelScreen").classList.remove("hidden");
+ const list=[...skills].sort(()=>Math.random()-.5).slice(0,3);
+ $("choices").innerHTML="";
+ list.forEach(s=>{
+  const b=document.createElement("button");
+  b.className="choice";
+  b.innerHTML=`<b>${s[0]}</b><br><span class="small">${s[1]}</span>`;
+  b.onclick=()=>{
+   s[2](player);
+   paused=false;
+   $("levelScreen").classList.add("hidden");
+   last=performance.now();
+   updateHUD();
+  };
+  $("choices").appendChild(b);
+ });
+}
+
+function gameOver(){
+ running=false;paused=false;gameOverFlag=true;
+ $("deadScreen").classList.remove("hidden");
+ $("resultText").innerHTML=
+ `生存時間：${formatTime(elapsed)}<br>バナナ：${bananas}<br>レベル：${level}`;
+}
+
+function formatTime(t){
+ return `${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,"0")}`;
+}
+
+// 狙った方向だけに攻撃する扇形
+function attackFan(angle,ratio){
+ const radius=105+ratio*65;
+ const spread=player.fan+ratio*.12;
+ const damage=player.damage+player.chargeDamage*ratio*(1+player.tailPower);
+ let hit=0;
+ for(const e of enemies){
+  const dx=e.x-player.x,dy=e.y-player.y;
+  const d=Math.hypot(dx,dy);
+  if(d>radius+e.r)continue;
+  const a=Math.atan2(dy,dx);
+  const diff=Math.atan2(Math.sin(a-angle),Math.cos(a-angle));
+  if(Math.abs(diff)<spread){
+   e.hp-=damage;e.hit=.12;hit++;
+   for(let i=0;i<3;i++)particles.push({
+    x:e.x,y:e.y,vx:rand(-60,60),vy:rand(-60,60),
+    life:.3,color:"#ffd76b",r:3
+   });
+  }
+ }
+ if(hit&&player.doubleChance>0&&Math.random()<player.doubleChance){
+  for(const e of enemies){
+   const d=dist(player,e);
+   if(d<radius*.8){
+    const a=Math.atan2(e.y-player.y,e.x-player.x);
+    const diff=Math.atan2(Math.sin(a-angle),Math.cos(a-angle));
+    if(Math.abs(diff)<spread)e.hp-=damage*.5;
+   }
+  }
+ }
+ if(hit)screenShake=Math.max(screenShake,3);
+}
+
+function useGoldPower(){
+ if(gold<3||powerCooldown>0)return;
+ gold-=3;powerCooldown=18;powerTimer=5;
+ player.hp=Math.min(player.maxHp,player.hp+player.barrierHeal);
+ for(let i=0;i<35;i++){
+  const a=rand(0,TAU),d=rand(20,100);
+  particles.push({
+   x:player.x+Math.cos(a)*d,y:player.y+Math.sin(a)*d,
+   vx:Math.cos(a)*60,vy:Math.sin(a)*60,
+   life:1,color:"#ffdf3c",r:5
+  });
+ }
+ updateHUD();
+}
+$("powerBtn").onclick=useGoldPower;
+
+function update(dt){
+ elapsed+=dt;
+ player.invincible=Math.max(0,player.invincible-dt);
+ attackCooldown-=dt;
+ powerCooldown=Math.max(0,powerCooldown-dt);
+ powerTimer=Math.max(0,powerTimer-dt);
+ damageFlash=Math.max(0,damageFlash-dt);
+ screenShake=Math.max(0,screenShake-dt*18);
+
+ // 移動
+ const ml=Math.hypot(move.x,move.y);
+ if(ml>.08){
+  player.x+=move.x/ml*player.speed*dt;
+  player.y+=move.y/ml*player.speed*dt;
+ }
+
+ // 溜め攻撃
+ if(aiming){
+  charge=Math.min(charge+dt,chargeMax);
+  if(Math.hypot(aim.x,aim.y)>.08)facing=Math.atan2(aim.y,aim.x);
+ }else if(charge>0){
+  const ratio=clamp(charge/chargeMax,0,1);
+  if(ratio>.12)attackFan(facing,ratio);
+  charge=0;
+ }
+
+ // 自動攻撃
+ if(!aiming&&attackCooldown<=0){
+  const target=enemies.reduce((best,e)=>{
+   const d=dist(player,e);
+   return d<250&&(!best||d<best.d)?{e,d}:best;
+  },null);
+  if(target){
+   facing=Math.atan2(target.e.y-player.y,target.e.x-player.x);
+   attackFan(facing,.05);
+   attackCooldown=player.rate;
+  }
+ }
+
+ // 電撃能力
+ if(player.lightning){
+  player.lightningTimer-=dt;
+  if(player.lightningTimer<=0){
+   player.lightningTimer=4;
+   const target=enemies.reduce((b,e)=>{
+    const d=dist(player,e);
+    return d<260&&(!b||d<b.d)?{e,d}:b;
+   },null);
+   if(target){
+    target.e.hp-=35;
+    for(let i=0;i<5;i++)particles.push({
+     x:target.e.x,y:target.e.y,vx:rand(-50,50),vy:rand(-50,50),
+     life:.4,color:"#8beaff",r:4
+    });
+   }
+  }
+ }
+
+ // 自動回復
+ if(player.regen>0){
+  player.regenTimer-=dt;
+  if(player.regenTimer<=0){
+   player.regenTimer=1;
+   player.hp=Math.min(player.maxHp,player.hp+player.regen);
+  }
+ }
+
+ // 敵の出現
+ spawnTimer-=dt;
+ const spawnRate=Math.max(.12,.8-elapsed*.0015);
+ if(spawnTimer<=0){
+  if(enemies.length<100)spawnEnemy();
+  spawnTimer=spawnRate;
+ }
+ zoneTimer-=dt;
+ if(zoneTimer<=0){spawnZone();zoneTimer=rand(17,24);}
+ goldTimer-=dt;
+ if(goldTimer<=0){
+  spawnDrop(player.x+rand(-300,300),player.y+rand(-300,300),"gold");
+  goldTimer=rand(30,48);
+ }
+ if(Math.random()<dt*.008)spawnFarm();
+
+ // 敵の行動
+ for(const e of enemies){
+  e.attack-=dt;e.stateTimer-=dt;
+  e.hit=Math.max(0,e.hit-dt);
+  const dx=player.x-e.x,dy=player.y-e.y;
+  const d=Math.hypot(dx,dy)||1,nx=dx/d,ny=dy/d;
+
+  if(e.type==="shooter"||e.type==="sniper"){
+   if(d>300){e.x+=nx*e.speed*dt;e.y+=ny*e.speed*dt;}
+   if(d<210){e.x-=nx*e.speed*dt;e.y-=ny*e.speed*dt;}
+   e.shot-=dt;
+   if(e.shot<=0&&d<600){
+    e.shot=e.type==="sniper"?2.8:2;
+    bullets.push({
+     x:e.x,y:e.y,vx:nx*(e.type==="sniper"?290:190),
+     vy:ny*(e.type==="sniper"?290:190),
+     life:4,damage:e.type==="sniper"?32:25,
+     color:e.type==="sniper"?"#72dcff":"#c5a5ff"
+    });
+   }
+  }
+  else if(e.type==="charger"){
+   if(e.state==="warning"){
+    if(e.stateTimer<=0){e.state="charge";e.stateTimer=.7;}
+   }else if(e.state==="charge"){
+    e.x+=nx*e.speed*3.5*dt;e.y+=ny*e.speed*3.5*dt;
+    if(e.stateTimer<=0){e.state="normal";e.attack=1.5;}
+   }else if(d<330&&e.attack<=0){
+    e.state="warning";e.stateTimer=.65;e.attack=2.6;
+   }else{
+    e.x+=nx*e.speed*dt;e.y+=ny*e.speed*dt;
+   }
+  }
+  else if(e.type==="brute"){
+   e.x+=nx*e.speed*dt;e.y+=ny*e.speed*dt;
+   if(d<125&&e.attack<=0){
+    e.attack=2.2;
+    // 地面衝撃波
+    for(let i=0;i<18;i++){
+     const a=i/18*TAU;
+     bullets.push({
+      x:e.x,y:e.y,vx:Math.cos(a)*145,vy:Math.sin(a)*145,
+      life:1.3,damage:28,color:"#f3b36a",wave:true
+     });
+    }
+   }
+  }
+  else if(e.type==="bomber"){
+   e.x+=nx*e.speed*dt;e.y+=ny*e.speed*dt;
+   if(d<100){
+    e.hp=0;
+    for(let i=0;i<12;i++){
+     const a=i/12*TAU;
+     bullets.push({
+      x:e.x,y:e.y,vx:Math.cos(a)*130,vy:Math.sin(a)*130,
+      life:1.5,damage:30,color:"#ff8b35",wave:true
+     });
+    }
+   }
+  }
+  else if(e.type==="splitter"){
+   e.x+=nx*e.speed*dt;e.y+=ny*e.speed*dt;
+  }
+  else{
+   e.x+=nx*e.speed*dt;e.y+=ny*e.speed*dt;
+  }
+
+  // 接触攻撃
+  if(d<player.r+e.r){
+   damagePlayer(e.damage);
+  }
+ }
+
+ // 敵の弾
+ for(const b of bullets){
+  b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;
+  if(Math.hypot(b.x-player.x,b.y-player.y)<player.r+7){
+   damagePlayer(b.damage);
+   b.life=0;
+  }
+ }
+ bullets=bullets.filter(b=>b.life>0);
+
+ // 農薬エリア：継続ダメージとバナナ没収
+ for(const z of zones){
+  z.life-=dt;z.pulse+=dt*4;
+  if(dist(player,z)<z.r+player.r){
+   zoneDamageTimer-=dt;
+   zoneLossTimer-=dt;
+   if(zoneDamageTimer<=0){
+    damagePlayer(10*player.poisonResist,true);
+    zoneDamageTimer=.8;
+   }
+   if(zoneLossTimer<=0&&bananas>0){
+    const stolen=Math.min(bananas,Math.max(1,Math.ceil(bananas*.15)));
+    bananas-=stolen;
+    zoneLossTimer=2.5;
+    $("status").textContent=`☠ 農薬でバナナ${stolen}個を失った！`;
+   }
+  }
+ }
+ zones=zones.filter(z=>z.life>0);
+
+ // 農園
+ for(const f of farms){
+  f.life-=dt;
+  if(dist(player,f)<f.r+player.r){
+   bananas+=1;gainXP(1);f.life=0;
+  }
+ }
+ farms=farms.filter(f=>f.life>0);
+
+ // ドロップ回収
+ for(const d of drops){
+  d.life-=dt;
+  const dx=player.x-d.x,dy=player.y-d.y;
+  const len=Math.hypot(dx,dy)||1;
+  if(len<player.magnet){
+   d.x+=dx/len*260*dt;d.y+=dy/len*260*dt;
+  }
+  if(len<player.r+d.r+8){
+   if(d.kind==="gold")gold+=d.amount;
+   else{bananas+=d.amount;gainXP(d.amount);}
+   d.life=0;
+  }
+ }
+ drops=drops.filter(d=>d.life>0);
+
+ // 敵死亡
+ for(let i=enemies.length-1;i>=0;i--){
+  const e=enemies[i];
+  if(e.hp<=0){
+   spawnDrop(e.x,e.y,"banana",e.type==="giant"?5:1);
+   if(Math.random()<player.goldLuck)spawnDrop(e.x+rand(-10,10),e.y,"gold");
+   if(player.explosion){
+    for(const other of enemies){
+     if(other!==e&&dist(e,other)<95)other.hp-=25;
+    }
+   }
+   if(e.type==="splitter"&&e.r>12){
+    for(let k=0;k<2;k++){
+     enemies.push({
+      x:e.x+rand(-20,20),y:e.y+rand(-20,20),
+      type:"normal",r:11,hp:15,maxHp:15,
+      speed:110,damage:20,attack:0,shot:1,
+      state:"normal",stateTimer:0,color:"#87ae55",
+      hit:0,bullets:[]
+     });
+    }
+   }
+   for(let k=0;k<7;k++)particles.push({
+    x:e.x,y:e.y,vx:rand(-90,90),vy:rand(-90,90),
+    life:.5,color:e.color,r:4
+   });
+   enemies.splice(i,1);
+  }
+ }
+
+ for(const p of particles){
+  p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;
+ }
+ particles=particles.filter(p=>p.life>0);
+
+ camera.x+=(player.x-camera.x)*Math.min(1,dt*8);
+ camera.y+=(player.y-camera.y)*Math.min(1,dt*8);
+ updateHUD();
+}
+
+function updateHUD(){
+ $("bananas").textContent=bananas;
+ $("gold").textContent=gold;
+ $("level").textContent=level;
+ $("time").textContent=formatTime(elapsed);
+ $("hpFill").style.width=clamp(player.hp/player.maxHp*100,0,100)+"%";
+ $("hpText").textContent=`${Math.ceil(player.hp)}/${player.maxHp}`;
+ $("xpFill").style.width=clamp(xp/nextXP*100,0,100)+"%";
+ $("chargeFill").style.width=(charge/chargeMax*100)+"%";
+ $("powerBtn").textContent=gold>=3&&powerCooldown<=0?
+ "✨ バリア＆回復 (3個)":
+ `✨ 金バナナ ${gold}/3`;
+}
+
+function drawPlayer(){
+ const s=worldToScreen(player.x,player.y);
+ ctx.save();ctx.translate(s.x,s.y);ctx.rotate(facing);
+
+ const c=charge/chargeMax;
+ // 尻尾を複数の関節で描画
+ const tailAngle=-2.2-c*1.1+Math.sin(elapsed*8)*.08;
+ const points=[
+  [-8,7],
+  [-18,-5-c*8],
+  [-27,-18-c*15],
+  [-25+Math.cos(tailAngle)*20,-28+Math.sin(tailAngle)*12],
+  [-25+Math.cos(tailAngle)*40,-28+Math.sin(tailAngle)*28]
+ ];
+ ctx.strokeStyle="#6d3c20";ctx.lineWidth=8;ctx.lineCap="round";
+ ctx.beginPath();ctx.moveTo(...points[0]);
+ for(let i=1;i<points.length;i++)ctx.lineTo(...points[i]);
+ ctx.stroke();
+
+ if(c>.02){
+  ctx.strokeStyle=`rgba(255,220,50,${.3+c*.6})`;
+  ctx.lineWidth=3+c*3;
+  ctx.beginPath();
+  ctx.arc(0,0,25+c*12,-.34-c*.08,.34+c*.08);
+  ctx.stroke();
+ }
+
+ ctx.fillStyle="#b97942";
+ ctx.beginPath();ctx.arc(0,0,player.r,0,TAU);ctx.fill();
+ ctx.fillStyle="#e5b47b";
+ ctx.beginPath();ctx.ellipse(9,4,10,8,0,0,TAU);ctx.fill();
+ ctx.fillStyle="white";
+ ctx.beginPath();ctx.arc(7,-6,4,0,TAU);ctx.fill();
+ ctx.fillStyle="#111";
+ ctx.beginPath();ctx.arc(8,-6,2,0,TAU);ctx.fill();
+ ctx.fillStyle="#53301c";
+ ctx.beginPath();ctx.arc(-7,-14,6,0,TAU);ctx.fill();
+ ctx.restore();
+
+ if(player.invincible>0&&Math.floor(elapsed*18)%2===0){
+  ctx.strokeStyle="white";ctx.lineWidth=3;
+  ctx.beginPath();ctx.arc(s.x,s.y,player.r+7,0,TAU);ctx.stroke();
+ }
+ if(powerTimer>0){
+  ctx.strokeStyle="#ffe34a";ctx.li
